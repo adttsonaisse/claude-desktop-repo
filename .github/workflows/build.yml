@@ -125,7 +125,7 @@ jobs:
           t = re.sub(r"^pkgver=.*$", f"pkgver={os.environ['VERSION']}", t, count=1, flags=re.M)
           t = re.sub(r"^pkgrel=.*$", "pkgrel=1", t, count=1, flags=re.M)
           sh_sha = hashlib.sha256(Path("claude-desktop.sh").read_bytes()).hexdigest()
-          t = re.sub(r"(?ms)^noextract=\(.*?^\)", 'noextract=("claude-desktop_${pkgver}_amd64.deb")', t, count=1)
+          t = re.sub(r"(?m)^noextract=.*$", 'noextract=("claude-desktop_${pkgver}_amd64.deb")', t, count=1)
           src = (
               "source=(\n"
               f'  "claude-desktop_{pv}_amd64.deb::{os.environ["URL"]}"\n'
