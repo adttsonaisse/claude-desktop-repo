@@ -1,0 +1,249 @@
+name: Build & publish claude-desktop-repo
+
+on:
+  schedule:
+    - cron: '49 */4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Paksa build ulang meskipun versi sudah sama'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: claude-desktop-repo
+  cancel-in-progress: false
+
+env:
+  REPO_NAME: claude-desktop-repo
+  PKG_NAME: claude-desktop
+  RELEASE_TAG: repo
+  UPSTREAM_APT_BASE: https://downloads.claude.ai/claude-desktop/apt/stable
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Cek versi stable Claude Desktop APT
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE_BUILD: ${{ inputs.force || false }}
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "${UPSTREAM_APT_BASE}/dists/stable/InRelease" -o InRelease
+          curl -fsSL --retry 3 "${UPSTREAM_APT_BASE}/dists/stable/main/binary-amd64/Packages" -o Packages
+          eval "$(python3 - <<'PY'
+          import hashlib, os, re, shlex
+          from pathlib import Path
+          inrelease = Path("InRelease").read_text(encoding="utf-8")
+          pkg_bytes = Path("Packages").read_bytes()
+          pkg_sha = hashlib.sha256(pkg_bytes).hexdigest()
+          sha_block = re.search(r"(?ms)^SHA256:\n(.*?)(?:^[A-Z0-9-]+:|\n-----BEGIN PGP SIGNATURE-----)", inrelease)
+          if sha_block:
+              for line in sha_block.group(1).splitlines():
+                  parts = line.split()
+                  if len(parts) == 3 and parts[2] == "main/binary-amd64/Packages":
+                      if parts[0] != pkg_sha:
+                          raise SystemExit(f"SHA256 Packages tidak cocok! got={pkg_sha} expected={parts[0]}")
+                      break
+          stanzas = [s.strip() for s in pkg_bytes.decode("utf-8").split("\n\n") if s.strip()]
+          candidates = []
+          for stanza in stanzas:
+              fields = {}
+              for line in stanza.splitlines():
+                  if ":" in line and not line[0].isspace():
+                      k, v = line.split(":", 1)
+                      fields[k.strip()] = v.strip()
+              if fields.get("Package") == "claude-desktop" and fields.get("Architecture") == "amd64":
+                  candidates.append(fields)
+          if not candidates:
+              raise SystemExit("claude-desktop tidak ditemukan di APT")
+          def ver_key(v):
+              return [int(x) if x.isdigit() else x for x in re.split(r"([0-9]+)", v)]
+          latest = sorted(candidates, key=lambda c: ver_key(c["Version"]))[-1]
+          base = os.environ["UPSTREAM_APT_BASE"].rstrip("/")
+          version = latest["Version"]
+          url = f"{base}/{latest['Filename'].lstrip('/')}"
+          sha = latest["SHA256"]
+          print(f"version={shlex.quote(version)}")
+          print(f"url={shlex.quote(url)}")
+          print(f"sha={shlex.quote(sha)}")
+          PY
+          )"
+          rm -f InRelease Packages
+          current=$(sed -n 's/^pkgver=//p' PKGBUILD | head -n1)
+          published=false
+          current_re="${current//./\.}"
+          if assets_json=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json assets 2>/dev/null); then
+            assets_list=$(jq -r '.assets[].name' <<< "$assets_json")
+            if grep -qE "^${PKG_NAME}-([0-9]+\.)?${current_re}-[0-9]+-.*\.pkg\.tar\.zst$" <<< "$assets_list"; then
+              db_url=$(jq -r --arg n "${REPO_NAME}.db.tar.gz" '.assets[] | select(.name == $n) | .url // empty' <<< "$assets_json")
+              if [[ -n "$db_url" ]]; then
+                if db_list=$(curl -fsSL --retry 3 "$db_url" | tar -tzf - 2>/dev/null) && grep -qE "^${PKG_NAME}-([0-9]+:)?${current_re}-[0-9]+/desc$" <<< "$db_list"; then
+                  published=true
+                fi
+              fi
+            fi
+          fi
+          {
+            echo "version=${version}"
+            echo "url=${url}"
+            echo "sha=${sha}"
+          } >> "$GITHUB_OUTPUT"
+          if [[ "$FORCE_BUILD" != "true" && "$version" == "$current" && "$published" == "true" ]]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update PKGBUILD
+        if: steps.check.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+          URL: ${{ steps.check.outputs.url }}
+          SHA: ${{ steps.check.outputs.sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, re
+          from pathlib import Path
+          p = Path("PKGBUILD")
+          t = p.read_text(encoding="utf-8")
+          t = re.sub(r"^pkgver=.*$", f"pkgver={os.environ['VERSION']}", t, count=1, flags=re.M)
+          t = re.sub(r"^pkgrel=.*$", "pkgrel=1", t, count=1, flags=re.M)
+          sh_sha = hashlib.sha256(Path("claude-desktop.sh").read_bytes()).hexdigest()
+          t = re.sub(r"(?ms)^noextract=\(.*?^\)", 'noextract=("claude-desktop_${pkgver}_amd64.deb")', t, count=1)
+          src = (
+              "source=(\n"
+              f'  "claude-desktop_${{pkgver}}_amd64.deb::{os.environ["URL"]}"\n'
+              "  'claude-desktop.sh'\n"
+              ")"
+          )
+          sums = (
+              "sha256sums=(\n"
+              f"  '{os.environ['SHA']}'\n"
+              f"  '{sh_sha}'\n"
+              ")"
+          )
+          t = re.sub(r"(?ms)^source=\(.*?^\)", src, t, count=1)
+          t = re.sub(r"(?ms)^sha256sums=\(.*?^\)", sums, t, count=1)
+          p.write_text(t, encoding="utf-8")
+          PY
+
+      - name: Build di container archlinux:base-devel (user non-root) + repo-add
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+
+          mkdir -p dist
+
+          cat > .build.sh <<'ROOT_SCRIPT'
+          set -euo pipefail
+          pacman -Syu --noconfirm --needed ca-certificates fakeroot 
+          
+          getent group "$HOST_GID" >/dev/null || groupadd -g "$HOST_GID" builder
+          id builder >/dev/null 2>&1 || useradd -m -u "$HOST_UID" -g "$HOST_GID" builder
+          chown -R "$HOST_UID:$HOST_GID" /work
+          su builder -s /bin/bash -c 'export HOME=/home/builder; bash /work/.build-user.sh'
+          ROOT_SCRIPT
+
+          cat > .build-user.sh <<'USER_SCRIPT'
+          set -euo pipefail
+          cd /work
+
+          makepkg --noconfirm --clean --nodeps
+
+          mkdir -p repo
+          
+          mv ./*.pkg.tar.zst repo/
+          cd repo
+
+          repo-add "$REPO_NAME.db.tar.gz" ./*.pkg.tar.zst
+
+          for link in "$REPO_NAME.db" "$REPO_NAME.files"; do
+            if [ -L "$link" ]; then
+              cp -L "$link" "$link.tmp"
+              mv -f "$link.tmp" "$link"
+            fi
+          done
+
+          cp -L ./*.pkg.tar.zst ../dist/
+          cp -L "$REPO_NAME.db" "$REPO_NAME.db.tar.gz" \
+                "$REPO_NAME.files" "$REPO_NAME.files.tar.gz" ../dist/
+          USER_SCRIPT
+
+          chmod +x .build.sh .build-user.sh
+
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            -e HOST_UID="$(id -u)" \
+            -e HOST_GID="$(id -g)" \
+            -e REPO_NAME="$REPO_NAME" \
+            archlinux:base-devel \
+            bash /work/.build.sh
+
+          sudo chown -R "$(id -u):$(id -g)" dist repo 2>/dev/null || true
+          ls -lh dist
+
+      - name: Commit PKGBUILD ke branch main
+        if: steps.check.outputs.changed == 'true'
+        env:
+          VERSION: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add PKGBUILD
+
+          if git diff --cached --quiet; then
+            echo 'PKGBUILD tidak berubah, tidak ada commit.'
+          else
+            git commit -m "chore: bump claude-desktop to ${VERSION}"
+            git push origin HEAD:main
+          fi
+
+      - name: Upload ke release "repo" (tag tetap)
+        if: steps.check.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if ! gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" \
+              -R "$GITHUB_REPOSITORY" \
+              --title "$RELEASE_TAG" \
+              --target main \
+              --notes "Database dan paket pacman untuk ${REPO_NAME}. Tag ini sengaja tetap agar URL di pacman.conf tidak berubah."
+          fi
+
+          old_assets=$(gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' \
+            | grep -E '\.pkg\.tar\.zst$' || true)
+          if [[ -n "$old_assets" ]]; then
+            while IFS= read -r asset; do
+              echo "Menghapus asset lama: ${asset}"
+              gh release delete-asset "$RELEASE_TAG" "$asset" -R "$GITHUB_REPOSITORY" -y
+            done <<< "$old_assets"
+          fi
+
+          gh release upload "$RELEASE_TAG" \
+            -R "$GITHUB_REPOSITORY" \
+            dist/*.pkg.tar.zst \
+            "dist/${REPO_NAME}.db" \
+            "dist/${REPO_NAME}.db.tar.gz" \
+            "dist/${REPO_NAME}.files" \
+            "dist/${REPO_NAME}.files.tar.gz" \
+            --clobber
+
+          echo "Selesai. https://github.com/${GITHUB_REPOSITORY}/releases/tag/${RELEASE_TAG}"

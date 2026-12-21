@@ -1,0 +1,20 @@
+# Hasil makepkg
+src/
+pkg/
+*.pkg.tar.*
+*.deb
+*.tar.gz
+*.tar.xz
+*-LICENSE
+LICENSE-*
+README-*.md
+BROWSER-EXTENSION-*.md
+
+# Hasil workflow build
+dist/
+repo/
+.build.sh
+.build-user.sh
+latest.json
+Packages
+InRelease
