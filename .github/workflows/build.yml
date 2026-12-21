@@ -45,6 +45,8 @@ jobs:
           eval "$(python3 - <<'PY'
           import hashlib, os, re, shlex
           from pathlib import Path
+          pv = "$" + "{pkgver}"
+          pn = "$" + "{_pkgname}"
           inrelease = Path("InRelease").read_text(encoding="utf-8")
           pkg_bytes = Path("Packages").read_bytes()
           pkg_sha = hashlib.sha256(pkg_bytes).hexdigest()
@@ -116,6 +118,8 @@ jobs:
           python3 - <<'PY'
           import hashlib, os, re
           from pathlib import Path
+          pv = "$" + "{pkgver}"
+          pn = "$" + "{_pkgname}"
           p = Path("PKGBUILD")
           t = p.read_text(encoding="utf-8")
           t = re.sub(r"^pkgver=.*$", f"pkgver={os.environ['VERSION']}", t, count=1, flags=re.M)
@@ -124,7 +128,7 @@ jobs:
           t = re.sub(r"(?ms)^noextract=\(.*?^\)", 'noextract=("claude-desktop_${pkgver}_amd64.deb")', t, count=1)
           src = (
               "source=(\n"
-              f'  "claude-desktop_${{pkgver}}_amd64.deb::{os.environ["URL"]}"\n'
+              f'  "claude-desktop_{pv}_amd64.deb::{os.environ["URL"]}"\n'
               "  'claude-desktop.sh'\n"
               ")"
           )
