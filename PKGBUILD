@@ -59,12 +59,12 @@ conflicts=('claude' 'claude-desktop-bin')
 options=('!strip' '!debug')
 noextract=("claude-desktop_${pkgver}_amd64.deb")
 source=(
-  "claude-desktop_${pkgver}_amd64.deb::https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_${pkgver}_amd64.deb"
+  "claude-desktop_${pkgver}_amd64.deb::https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_19.39161.4_amd64.deb"
   'claude-desktop.sh'
 )
 sha256sums=(
-  'SKIP'
-  'SKIP'
+  'ddd61c133cdafbc7b025a6ef030efe71c2fc99fb78bab394f346dba8a4a686a5'
+  '2b50c019e70b263750255c446bab8db6ab1e50c7396d37ef6547cf118131da65'
 )
 
 package() {
