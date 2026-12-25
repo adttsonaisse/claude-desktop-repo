@@ -1,6 +1,6 @@
 # Maintainer: adttsonaisse <adttsonaisse@users.noreply.github.com>
 pkgname=claude-desktop
-pkgver=19.56994.1
+pkgver=20.3155.1
 pkgrel=1
 pkgdesc='Official Claude AI desktop app from Anthropic — Chat, Cowork, and Claude Code'
 arch=('x86_64')
@@ -59,11 +59,11 @@ conflicts=('claude' 'claude-desktop-bin')
 options=('!strip' '!debug')
 noextract=("claude-desktop_${pkgver}_amd64.deb")
 source=(
-  "claude-desktop_${pkgver}_amd64.deb::https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_19.56994.1_amd64.deb"
+  "claude-desktop_${pkgver}_amd64.deb::https://downloads.claude.ai/claude-desktop/apt/stable/pool/main/c/claude-desktop/claude-desktop_20.3155.1_amd64.deb"
   'claude-desktop.sh'
 )
 sha256sums=(
-  '6e21df9869669ed53585bf2c6d16e8b8d8f07a5eb26d259f2bd3b2490fe887b0'
+  'b4182c37a38a98a48b48e0d578f4a5af97ec6994f9dc590a3487ee0ec4276a82'
   '2b50c019e70b263750255c446bab8db6ab1e50c7396d37ef6547cf118131da65'
 )
 
